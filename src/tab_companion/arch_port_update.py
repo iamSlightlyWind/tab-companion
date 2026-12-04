@@ -124,7 +124,7 @@ def apply(bundle, backend, validate_support, target):
                 saved.rename(old_saved)
                 prepared.rename(saved)
                 os.sync()
-                backend.install_package("pacman-local", stage / "support.pkg.tar.zst")
+                backend.install_arch_port_package(stage / "support.pkg.tar.zst")
             except Exception as original:
                 errors = []
                 for filename in reversed(written):

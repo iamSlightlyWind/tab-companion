@@ -138,6 +138,13 @@ class PlatformBackend:
         else:
             raise ValueError(f"No package installer is registered for {package_format}")
 
+    def install_arch_port_package(self, path: Path) -> None:
+        """Install the selected port build, not an unrelated rolling system upgrade."""
+        pacman = shutil.which("pacman")
+        if self.package_manager != "pacman" or not pacman:
+            raise ValueError("The Arch port update requires pacman")
+        _run([pacman, "-U", "--noconfirm", str(path)])
+
     def install_rpm_transaction(self, paths: list[Path]) -> None:
         if self.package_manager != "rpm":
             raise ValueError(f"{self.name} does not support RPM transactions")
