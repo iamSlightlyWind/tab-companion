@@ -219,9 +219,13 @@ class UpdatesPage(Adw.PreferencesPage):
                              error, "dialog-warning-symbolic")
             return GLib.SOURCE_REMOVE
         self._set_status(key, _("Select a successful push build to check its package."))
-        for run_id, number, commit, result, selectable in runs:
+        for run_id, number, commit, result, selectable, date, message in runs:
+            details = " · ".join(part for part in (commit, result, date) if part)
+            subject = message.splitlines()[0] if message else ""
             row = Adw.ActionRow(title=_("Build #{number}").format(number=number),
-                                subtitle=f"{commit} · {result}")
+                                subtitle=f"{details}\n{subject}" if subject else details,
+                                use_markup=False)
+            row.set_tooltip_text(f"{details}\n{message}" if message else details)
             button = Gtk.Button(label=_("Select"), valign=Gtk.Align.CENTER, sensitive=selectable)
             row.add_suffix(button)
             state["history"].add_row(row)

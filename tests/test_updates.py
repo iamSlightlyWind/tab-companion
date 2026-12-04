@@ -194,6 +194,8 @@ class UpdatesTests(unittest.TestCase):
         failed = self._run(run_id=102, run_number=8, conclusion="failure")
         pending = dict(self._run(run_id=103, run_number=9), status="in_progress", conclusion=None)
         manual = self._run(run_id=104, run_number=10, event="workflow_dispatch")
+        manual.update(run_started_at="2026-12-04T02:00:00Z",
+                      head_commit={"message": "Display handover <test>\n\nFull details"})
         wrong = self._run(run_id=105, run_number=11, branch="other")
         with patch.object(updates, "_api_json", return_value={"workflow_runs": [self.run, failed, pending, manual, wrong]}) as api:
             rows = updates.list_build_runs(self.repo, workflow_file="build-updates.yml", branch="main")
@@ -201,6 +203,9 @@ class UpdatesTests(unittest.TestCase):
                          [(104, "success", False), (103, "in_progress", False),
                           (102, "failure", False), (101, "success", True)])
         self.assertNotIn("status=completed", api.call_args.args[0])
+        self.assertEqual(rows[0][6], "Display handover <test>\n\nFull details")
+        self.assertRegex(rows[0][5], r"^2026-12-0[34] \d{2}:\d{2}:\d{2} ")
+        self.assertEqual(rows[-1][5:], ("", ""))
 
     def test_selected_run_resolves_only_the_selected_artifact(self):
         with patch.object(updates, "_api_json", return_value=self.run) as api:

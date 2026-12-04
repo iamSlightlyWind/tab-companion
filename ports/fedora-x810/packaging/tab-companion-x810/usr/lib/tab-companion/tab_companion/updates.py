@@ -357,6 +357,20 @@ def _workflow_runs(owner, repo, workflow_file, branch, *, history=False):
     )
 
 
+def _run_display_metadata(run):
+    started = run.get("run_started_at") or run.get("created_at")
+    try:
+        timestamp = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        date = timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    except (AttributeError, ValueError, OverflowError, OSError):
+        date = ""
+    head = run.get("head_commit")
+    message = head.get("message") if isinstance(head, dict) else None
+    return date, message.strip()[:4096] if isinstance(message, str) else ""
+
+
 def list_build_runs(repo_url, *, workflow_file, branch):
     """List recent runs without downloading any build artifacts."""
     owner, repo = _github_repo(repo_url)
@@ -364,7 +378,8 @@ def list_build_runs(repo_url, *, workflow_file, branch):
     return [
         (run["id"], run["run_number"], run["head_sha"][:8],
          run.get("conclusion") or run.get("status") or "unknown",
-         _validate_run(run, branch=branch, workflow_file=workflow_file))
+         _validate_run(run, branch=branch, workflow_file=workflow_file),
+         *_run_display_metadata(run))
         for run in _workflow_runs(owner, repo, workflow_file, branch, history=True)
     ]
 
