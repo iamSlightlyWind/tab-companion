@@ -191,12 +191,16 @@ def device_id(port_file="/usr/share/tab-companion/port.json",
 
 def host_target():
     os_release = parse_os_release()
+    os_id = os_release.get("ID", "").lower()
+    version = os_release.get("VERSION_ID", "")
+    if os_id == "archarm" and not version:
+        version = "rolling"
     arch = {"aarch64": "aarch64", "arm64": "aarch64", "x86_64": "x86_64"}.get(
         platform.machine(), platform.machine()
     )
     return {
-        "os_id": os_release.get("ID", "").lower(),
-        "os_version": os_release.get("VERSION_ID", ""),
+        "os_id": os_id,
+        "os_version": version,
         "arch": arch,
         "device": device_id(),
     }

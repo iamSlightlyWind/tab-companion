@@ -181,6 +181,15 @@ class UpdatesTests(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.cache_home)}):
             self.assertEqual(extract_verified_asset(build).read_bytes(), self.package)
 
+    def test_arch_arm_without_version_matches_rolling_port_asset(self):
+        with patch.object(updates, "parse_os_release", return_value={"ID": "archarm"}), \
+                patch.object(updates, "device_id", return_value="SM-X810"), \
+                patch.object(updates.platform, "machine", return_value="aarch64"):
+            target = host_target()
+        expected = {"os_id": "archarm", "os_version": "rolling", "arch": "aarch64", "device": "SM-X810"}
+        self.assertEqual(target, expected)
+        self.assertTrue(updates._asset_matches({"target": expected}, target))
+
     def test_history_lists_failed_pending_and_manual_without_selecting_them(self):
         failed = self._run(run_id=102, run_number=8, conclusion="failure")
         pending = dict(self._run(run_id=103, run_number=9), status="in_progress", conclusion=None)
