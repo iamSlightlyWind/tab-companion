@@ -318,41 +318,69 @@ def _parse_build_manifest(raw, *, expected_project, target, run):
     return matches[0][1]
 
 
-def _validate_run(run, *, branch, workflow_file):
-    if not isinstance(run, dict):
-        return False
-    path = run.get("path")
-    expected = ".github/workflows/" + workflow_file
-    if not isinstance(path, str) or path.lstrip("/") != expected:
-        return False
+def _valid_run_identity(run, *, branch, workflow_file):
     return (
-        run.get("event") == "push"
-        and run.get("status") == "completed"
-        and run.get("conclusion") == "success"
+        isinstance(run, dict)
+        and run.get("path") == ".github/workflows/" + workflow_file
         and run.get("head_branch") == branch
-        and isinstance(run.get("id"), int) and not isinstance(run.get("id"), bool) and run["id"] > 0
-        and isinstance(run.get("run_number"), int) and not isinstance(run.get("run_number"), bool) and run["run_number"] > 0
-        and isinstance(run.get("head_sha"), str) and bool(HEX_COMMIT.fullmatch(run["head_sha"].lower()))
+        and type(run.get("id")) is int and run["id"] > 0
+        and type(run.get("run_number")) is int and run["run_number"] > 0
+        and isinstance(run.get("head_sha"), str)
+        and bool(HEX_COMMIT.fullmatch(run["head_sha"].lower()))
     )
 
 
-def _latest_successful_run(owner, repo, workflow_file, branch):
+def _validate_run(run, *, branch, workflow_file):
+    return (_valid_run_identity(run, branch=branch, workflow_file=workflow_file)
+            and run.get("event") == "push" and run.get("status") == "completed"
+            and run.get("conclusion") == "success")
+
+
+def _workflow_runs(owner, repo, workflow_file, branch, *, history=False):
     workflow = urllib.parse.quote(workflow_file, safe="")
-    query = urllib.parse.urlencode({
-        "branch": branch,
-        "event": "push",
-        "status": "completed",
-        "per_page": 100,
-    })
+    filters = {"branch": branch, "per_page": 25 if history else 100}
+    if not history:
+        filters.update(event="push", status="completed")
+    query = urllib.parse.urlencode(filters)
     url = f"{_API_BASE}/repos/{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(repo, safe='')}/actions/workflows/{workflow}/runs?{query}"
     data = _api_json(url, label="workflow runs")
     if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
         raise UpdateError("GitHub returned an invalid workflow-runs response")
-    runs = [run for run in data["workflow_runs"] if _validate_run(run, branch=branch, workflow_file=workflow_file)]
-    if not runs:
-        raise UpdateError(f"No successful push build was found for branch {branch}")
-    # Workflow run numbers are monotonic per workflow. Attempt resolves reruns.
-    return max(runs, key=lambda run: (run["run_number"], run.get("run_attempt", 1), run["id"]))
+    return sorted(
+        (run for run in data["workflow_runs"]
+         if _valid_run_identity(run, branch=branch, workflow_file=workflow_file)),
+        key=lambda run: (run["run_number"], run["id"]), reverse=True,
+    )
+
+
+def list_build_runs(repo_url, *, workflow_file, branch):
+    """List recent runs without downloading any build artifacts."""
+    owner, repo = _github_repo(repo_url)
+    workflow_file = _effective_workflow_file(owner, repo, workflow_file)
+    return [
+        (run["id"], run["run_number"], run["head_sha"][:8],
+         run.get("conclusion") or run.get("status") or "unknown",
+         _validate_run(run, branch=branch, workflow_file=workflow_file))
+        for run in _workflow_runs(owner, repo, workflow_file, branch, history=True)
+    ]
+
+
+def _latest_successful_run(owner, repo, workflow_file, branch):
+    for run in _workflow_runs(owner, repo, workflow_file, branch):
+        if _validate_run(run, branch=branch, workflow_file=workflow_file):
+            return run
+    raise UpdateError(f"No successful push build was found for branch {branch}")
+
+
+def _selected_successful_run(owner, repo, run_id, *, workflow_file, branch):
+    if type(run_id) is not int or run_id <= 0:
+        raise UpdateError("Invalid Actions run ID")
+    url = (f"{_API_BASE}/repos/{urllib.parse.quote(owner, safe='')}/"
+           f"{urllib.parse.quote(repo, safe='')}/actions/runs/{run_id}")
+    run = _api_json(url, label="selected workflow run")
+    if not _validate_run(run, branch=branch, workflow_file=workflow_file) or run["id"] != run_id:
+        raise UpdateError("Selected run is not a successful push build of this workflow and branch")
+    return run
 
 
 def _artifact_for_run(owner, repo, run_id, artifact_name):
@@ -589,7 +617,7 @@ def _read_zip_manifest(archive_path):
 def fetch_latest_build(repo_url, *, expected_project, target,
                        workflow_file="build-updates.yml", branch="main",
                        artifact_name="tab-companion-build", public_release=False,
-                       release_tag_prefix="tab-companion-build"):
+                       release_tag_prefix="tab-companion-build", run_id=None):
     """Fetch the newest successful build package from a workflow artifact or public release.
 
     Public release assets do not require login. The artifact-API mode remains
@@ -611,7 +639,8 @@ def fetch_latest_build(repo_url, *, expected_project, target,
         raise UpdateError("Invalid public build release tag prefix")
 
     workflow_file = _effective_workflow_file(owner, repo, workflow_file)
-    run = _latest_successful_run(owner, repo, workflow_file, branch)
+    run = (_latest_successful_run(owner, repo, workflow_file, branch) if run_id is None
+           else _selected_successful_run(owner, repo, run_id, workflow_file=workflow_file, branch=branch))
     cache = _cache_dir()
     if public_release:
         download_url, declared_size = _release_asset_for_run(

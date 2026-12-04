@@ -181,6 +181,32 @@ class UpdatesTests(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.cache_home)}):
             self.assertEqual(extract_verified_asset(build).read_bytes(), self.package)
 
+    def test_history_lists_failed_pending_and_manual_without_selecting_them(self):
+        failed = self._run(run_id=102, run_number=8, conclusion="failure")
+        pending = dict(self._run(run_id=103, run_number=9), status="in_progress", conclusion=None)
+        manual = self._run(run_id=104, run_number=10, event="workflow_dispatch")
+        wrong = self._run(run_id=105, run_number=11, branch="other")
+        with patch.object(updates, "_api_json", return_value={"workflow_runs": [self.run, failed, pending, manual, wrong]}) as api:
+            rows = updates.list_build_runs(self.repo, workflow_file="build-updates.yml", branch="main")
+        self.assertEqual([(r[0], r[3], r[4]) for r in rows],
+                         [(104, "success", False), (103, "in_progress", False),
+                          (102, "failure", False), (101, "success", True)])
+        self.assertNotIn("status=completed", api.call_args.args[0])
+
+    def test_selected_run_resolves_only_the_selected_artifact(self):
+        with patch.object(updates, "_api_json", return_value=self.run) as api:
+            result = updates._selected_successful_run("example", "tab-companion", 101,
+                                                      workflow_file="build-updates.yml", branch="main")
+        self.assertEqual(result, self.run)
+        self.assertTrue(api.call_args.args[0].endswith("/actions/runs/101"))
+        for candidate in (dict(self.run, conclusion="failure"), dict(self.run, head_branch="dev"),
+                          dict(self.run, event="workflow_dispatch"), dict(self.run, id=108),
+                          dict(self.run, path=".github/workflows/other.yml")):
+            with patch.object(updates, "_api_json", return_value=candidate):
+                with self.assertRaises(UpdateError):
+                    updates._selected_successful_run("example", "tab-companion", 101,
+                                                     workflow_file="build-updates.yml", branch="main")
+
     def test_public_api_and_release_asset_requests_need_no_authentication(self):
         seen = []
         response = self._responses()

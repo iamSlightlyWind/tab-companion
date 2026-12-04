@@ -23,6 +23,7 @@ from .updates import (
     get_port_record,
     host_target,
     installed_build_info,
+    list_build_runs,
     installed_port_version,
 )
 
@@ -115,7 +116,7 @@ class UpdatesPage(Adw.PreferencesPage):
         else:
             saved_repo = self.config.values.get(key + "_repo", "")
             repo = saved_repo if isinstance(saved_repo, str) else ""
-        repo_row = Adw.ActionRow(title=_("Build repository"), subtitle=_("Public GitHub repository; latest successful build"))
+        repo_row = Adw.ActionRow(title=_("Build repository"), subtitle=_("Public GitHub repository; recent workflow runs"))
         repo_entry = Gtk.Entry(text=repo, hexpand=True, width_chars=42, valign=Gtk.Align.CENTER,
                                placeholder_text="https://github.com/owner/repository")
         repo_entry.set_tooltip_text(repo)
@@ -145,6 +146,9 @@ class UpdatesPage(Adw.PreferencesPage):
         actions = Adw.ActionRow(title=_("Build actions"))
         actions.add_suffix(buttons)
         group.add(actions)
+        history = Adw.ExpanderRow(title=_("Recent GitHub Actions runs"))
+        history.set_visible(False)
+        group.add(history)
 
         state = {"project": project, "workflow_file": workflow_file, "branch": branch,
                  "artifact_name": artifact_name, "build_info_path": build_info_path,
@@ -152,11 +156,12 @@ class UpdatesPage(Adw.PreferencesPage):
                  "version": version,
                  "repo_entry": repo_entry, "status": status, "check": check,
                  "status_icon": status_icon, "install": install, "build": None,
-                 "default_repo": default_repo}
+                 "default_repo": default_repo, "history": history, "rows": [], "selectors": []}
         self.sources[key] = state
         check.connect("clicked", self._check, key)
         install.connect("clicked", self._confirm_install, key)
         repo_entry.connect("activate", self._check, key)
+        repo_entry.connect("changed", lambda *_: self._clear_history(key))
 
     def _set_status(self, key, message, detail=None, icon="software-update-available-symbolic"):
         state = self.sources.get(key)
@@ -173,23 +178,67 @@ class UpdatesPage(Adw.PreferencesPage):
         self.config.set(key + "_repo", repo)
         return repo
 
+    def _clear_history(self, key):
+        state = self.sources[key]
+        state["build"] = None
+        state["install"].set_sensitive(False)
+        for row in state["rows"]:
+            state["history"].remove(row)
+        state["rows"].clear()
+        state["selectors"].clear()
+        state["history"].set_visible(False)
+
+    def _busy(self, state, busy):
+        for widget in [state["check"], state["repo_entry"], *state["selectors"]]:
+            widget.set_sensitive(not busy)
+
     def _check(self, _button, key):
         state = self.sources[key]
-        if not state["project"]:
-            self._set_status(key, _("No port origin is configured."), _("Set a port identity and repository in the port package."), "dialog-warning-symbolic")
+        if not state["project"] or not self.manager or not state["check"].get_sensitive():
             return
-        if not self.manager:
-            self._set_status(key, _("Unsupported package manager."), icon="dialog-warning-symbolic")
-            return
-        try:
-            repo_url = self._repo_url(key)
-        except UpdateError as exc:
-            self._set_status(key, _("Couldn't check the latest build."), str(exc), "dialog-warning-symbolic")
-            return
-        state["check"].set_sensitive(False)
+        repo_url = self._repo_url(key)
+        self._clear_history(key)
+        self._busy(state, True)
+        self._set_status(key, _("Checking recent workflow runs…"), icon="content-loading-symbolic")
+
+        def work():
+            try:
+                runs = list_build_runs(repo_url, workflow_file=state["workflow_file"], branch=state["branch"])
+                error = None
+            except Exception as exc:
+                runs, error = [], str(exc)
+            GLib.idle_add(self._show_runs, key, repo_url, runs, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_runs(self, key, repo_url, runs, error):
+        state = self.sources[key]
+        self._busy(state, False)
+        if error or not runs:
+            self._set_status(key, _("Couldn't list workflow runs.") if error else _("No workflow runs found."),
+                             error, "dialog-warning-symbolic")
+            return GLib.SOURCE_REMOVE
+        self._set_status(key, _("Select a successful push build to check its package."))
+        for run_id, number, commit, result, selectable in runs:
+            row = Adw.ActionRow(title=_("Build #{number}").format(number=number),
+                                subtitle=f"{commit} · {result}")
+            button = Gtk.Button(label=_("Select"), valign=Gtk.Align.CENTER, sensitive=selectable)
+            row.add_suffix(button)
+            state["history"].add_row(row)
+            state["rows"].append(row)
+            if selectable:
+                state["selectors"].append(button)
+                button.connect("clicked", self._select_run, key, repo_url, run_id)
+        state["history"].set_visible(True)
+        state["history"].set_expanded(True)
+        return GLib.SOURCE_REMOVE
+
+    def _select_run(self, _button, key, repo_url, run_id):
+        state = self.sources[key]
+        self._busy(state, True)
         state["install"].set_sensitive(False)
         state["build"] = None
-        self._set_status(key, _("Checking latest successful build…"), icon="content-loading-symbolic")
+        self._set_status(key, _("Checking selected build…"), icon="content-loading-symbolic")
 
         def work():
             try:
@@ -198,7 +247,7 @@ class UpdatesPage(Adw.PreferencesPage):
                     workflow_file=state["workflow_file"], branch=state["branch"],
                     artifact_name=state["artifact_name"],
                     public_release=state["public_release"],
-                    release_tag_prefix=state["release_tag_prefix"],
+                    release_tag_prefix=state["release_tag_prefix"], run_id=run_id,
                 )
                 asset = build.asset
                 if not asset_supported_by_manager(asset, self.manager):
@@ -218,9 +267,9 @@ class UpdatesPage(Adw.PreferencesPage):
 
     def _checked(self, key, build, comparison, error):
         state = self.sources[key]
-        state["check"].set_sensitive(True)
+        self._busy(state, False)
         if error:
-            self._set_status(key, _("Couldn't check the latest build."), error, "dialog-warning-symbolic")
+            self._set_status(key, _("Couldn't check the selected build."), error, "dialog-warning-symbolic")
             state["install"].set_sensitive(False)
         elif comparison == 0:
             state["build"] = None
@@ -228,18 +277,11 @@ class UpdatesPage(Adw.PreferencesPage):
                              _("Already running successful build #{number} ({commit}).").format(
                                  number=build.run_number, commit=build.head_sha[:8]), "emblem-ok-symbolic")
             state["install"].set_sensitive(False)
-        elif comparison < 0:
-            state["build"] = None
-            installed = installed_build_info(state["build_info_path"])
-            self._set_status(key, _("Installed build is newer than the latest successful build."),
-                             _("Installed build #{installed}; latest successful build #{latest}.").format(
-                                 installed=installed.get("run_number", "?"),
-                                 latest=build.run_number), "emblem-ok-symbolic")
-            state["install"].set_sensitive(False)
         else:
             state["build"] = build
-            self._set_status(key, _("New successful build #{number}").format(number=build.run_number),
-                             _("{name} · {format} · commit {commit} · checksum verified").format(
+            title = _("Older successful build #{number}") if comparison < 0 else _("Successful build #{number}")
+            self._set_status(key, title.format(number=build.run_number),
+                             _("{name} · {format} · commit {commit}").format(
                                  name=build.asset.name, format=build.asset.format,
                                  commit=build.head_sha[:8]), "software-update-available-symbolic")
             state["install"].set_sensitive(True)
@@ -253,6 +295,9 @@ class UpdatesPage(Adw.PreferencesPage):
         body = _("Tab Companion will download the package from successful build #{number}, verify its SHA-256, then ask the system package manager to install it.").format(number=build.run_number)
         if asset.format == "rpm-transaction":
             body = _("Tab Companion will download the X810 Fedora update from successful build #{number}, verify the bundle and each RPM, then install the port and compositor packages in one DNF transaction. WARNING: the Mutter compositor update is experimental for HDR testing; it may affect your GNOME session and does not yet establish working HDR.").format(number=build.run_number)
+        local = installed_build_info(self.sources[key]["build_info_path"])
+        if isinstance(local.get("run_id"), int) and local["run_id"] > build.run_id:
+            body += "\n\n" + _("This is an older build and will downgrade the installed package.")
         install_notice = self.backend.install_notice()
         if install_notice:
             body += "\n\n" + _(install_notice)
@@ -262,16 +307,15 @@ class UpdatesPage(Adw.PreferencesPage):
         dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
-        dialog.connect("response", lambda _dialog, response: self._install(key) if response == "install" else None)
+        dialog.connect("response", lambda _dialog, response: self._install(key, build) if response == "install" else None)
         dialog.present(self.get_root())
 
-    def _install(self, key):
+    def _install(self, key, build):
         state = self.sources[key]
-        build = state["build"]
-        if build is None:
+        if state["build"] is not build or not state["install"].get_sensitive():
             return
         asset = build.asset
-        state["check"].set_sensitive(False)
+        self._busy(state, True)
         state["install"].set_sensitive(False)
         self._set_status(key, _("Downloading and verifying build…"), asset.name, "content-loading-symbolic")
 
@@ -304,7 +348,7 @@ class UpdatesPage(Adw.PreferencesPage):
 
     def _installed(self, key, success, detail):
         state = self.sources[key]
-        state["check"].set_sensitive(True)
+        self._busy(state, False)
         if success:
             state["build"] = None
             if key == "port":
