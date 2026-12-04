@@ -222,9 +222,9 @@ class UpdatesPage(Adw.PreferencesPage):
         for run_id, number, commit, result, selectable, date, message in runs:
             details = " · ".join(part for part in (commit, result, date) if part)
             subject = message.splitlines()[0] if message else ""
-            row = Adw.ActionRow(title=_("Build #{number}").format(number=number),
-                                subtitle=f"{details}\n{subject}" if subject else details,
-                                use_markup=False)
+            row = Adw.ActionRow(use_markup=False)
+            row.set_title(_("Build #{number}").format(number=number))
+            row.set_subtitle(f"{details}\n{subject}" if subject else details)
             row.set_tooltip_text(f"{details}\n{message}" if message else details)
             button = Gtk.Button(label=_("Select"), valign=Gtk.Align.CENTER, sensitive=selectable)
             row.add_suffix(button)
