@@ -24,7 +24,7 @@ RPM_TRANSACTION_MANIFEST = "rpm-transaction.json"
 MAX_TRANSACTION_PACKAGES = 16
 PACKAGE_SUFFIXES = {
     "deb": ".deb", "rpm": ".rpm", "rpm-transaction": ".zip",
-    "pacman-local": ".pkg.tar.zst",
+    "pacman-local": ".pkg.tar.zst", "x810-arch-transaction": ".zip",
 }
 
 
@@ -85,6 +85,10 @@ def _verify_package(path, fmt, package_name, package_version, expected_arch):
     backend = detect_backend()
     if not backend.supports_format(fmt):
         raise ValueError(f"{fmt} packages are not supported by the detected {backend.name} backend")
+    if fmt == "x810-arch-transaction":
+        if package_name != "x810-device-support" or expected_arch != "aarch64":
+            raise ValueError("Invalid X810 Arch transaction identity")
+        return
     if fmt == "rpm-transaction":
         # A transaction archive is verified and expanded as a set immediately
         # before DNF installs it; it is not itself an RPM package.
@@ -205,6 +209,11 @@ def install(source, expected_hash, fmt, package_name, package_version, expected_
             with tempfile.TemporaryDirectory(prefix="rpm-transaction-", dir=STAGING) as temporary:
                 rpms = _extract_rpm_transaction(path, Path(temporary), expected_arch)
                 backend.install_rpm_transaction(rpms)
+        elif fmt == "x810-arch-transaction":
+            from .arch_port_update import apply
+            from .updates import host_target
+            apply(path, backend, lambda support: _verify_package(
+                support, "pacman-local", package_name, package_version, expected_arch), host_target())
         else:
             backend.install_package(fmt, path)
     finally:
@@ -218,7 +227,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--path", required=True)
     parser.add_argument("--sha256", required=True)
-    parser.add_argument("--format", required=True, choices=("deb", "rpm", "rpm-transaction", "pacman-local"))
+    parser.add_argument("--format", required=True, choices=("deb", "rpm", "rpm-transaction", "pacman-local", "x810-arch-transaction"))
     parser.add_argument("--package-name", required=True)
     parser.add_argument("--package-version", required=True)
     parser.add_argument("--expected-arch", required=True, choices=("aarch64", "x86_64"))

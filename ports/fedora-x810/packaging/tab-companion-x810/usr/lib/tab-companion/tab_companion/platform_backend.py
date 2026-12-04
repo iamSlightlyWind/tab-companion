@@ -166,7 +166,7 @@ _BACKENDS = (
     ),
     PlatformBackend(
         "Arch family", frozenset({"arch", "archarm", "manjaro", "endeavouros"}),
-        "pacman", frozenset({"pacman-local"}), "tab-companion-arch", ("pacman",), ("pacman",),
+        "pacman", frozenset({"pacman-local", "x810-arch-transaction"}), "tab-companion-arch", ("pacman",), ("pacman",),
     ),
 )
 

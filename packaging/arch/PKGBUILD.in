@@ -13,6 +13,7 @@ sha256sums=('@BUNDLE_SHA256@')
 
 package() {
     tar -xzf "${srcdir}/tab-companion-x810.tar.gz" -C "${pkgdir}"
+    chown -R root:root "${pkgdir}"
     # This file is a host/build-time cache, not package data. The target's
     # glib2 hook recompiles the XML schema during installation; shipping the
     # compiled cache makes pacman report a file conflict with that hook.

@@ -97,7 +97,9 @@ class UpdatesPage(Adw.PreferencesPage):
                 description=(
                     _("Update the Linux port support package. Kernel and boot-image updates use the guarded X810 updater below.")
                     if has_x810_kernel_updater
-                    else _("Update the Linux port packages. Kernel and boot images remain manual TWRP updates.")
+                    else _("Update Arch port support, kernel modules, and boot images together. Reboot after installation.")
+                    if port_id == "x810-arch"
+                    else _("Update the Linux port packages.")
                 ),
             )
         if has_x810_kernel_updater:
@@ -261,6 +263,8 @@ class UpdatesPage(Adw.PreferencesPage):
                     release_tag_prefix=state["release_tag_prefix"], run_id=run_id,
                 )
                 asset = build.asset
+                if state["project"] == "x810-arch" and asset.format != "x810-arch-transaction":
+                    raise UpdateError(_("This older Arch build has no kernel bundle. Select a newer combined build."))
                 if not asset_supported_by_manager(asset, self.manager):
                     raise UpdateError(f"This build asset ({asset.format}) does not match package manager {self.manager}")
                 local = installed_build_info(state["build_info_path"])
@@ -304,6 +308,8 @@ class UpdatesPage(Adw.PreferencesPage):
             return
         asset = build.asset
         body = _("Tab Companion will download the package from successful build #{number}, verify its SHA-256, then ask the system package manager to install it.").format(number=build.run_number)
+        if asset.format == "x810-arch-transaction":
+            body = _("This installs the Arch port support package, matching kernel modules, and four Linux boot images together. Existing boot images are backed up. The tablet is not rebooted automatically.")
         if asset.format == "rpm-transaction":
             body = _("Tab Companion will download the X810 Fedora update from successful build #{number}, verify the bundle and each RPM, then install the port and compositor packages in one DNF transaction. WARNING: the Mutter compositor update is experimental for HDR testing; it may affect your GNOME session and does not yet establish working HDR.").format(number=build.run_number)
         local = installed_build_info(self.sources[key]["build_info_path"])
