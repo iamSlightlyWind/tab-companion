@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import stat
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -371,17 +372,36 @@ def _run_display_metadata(run):
     return date, message.strip()[:4096] if isinstance(message, str) else ""
 
 
-def list_build_runs(repo_url, *, workflow_file, branch):
-    """List recent runs without downloading any build artifacts."""
+def list_build_runs(repo_url, *, workflow_file, branch, public_release=False,
+                    artifact_name="tab-companion-build", release_tag_prefix="tab-companion-build",
+                    expected_project=None):
+    """List runs and confirm public package availability without downloading."""
     owner, repo = _github_repo(repo_url)
     workflow_file = _effective_workflow_file(owner, repo, workflow_file)
-    return [
-        (run["id"], run["run_number"], run["head_sha"][:8],
-         run.get("conclusion") or run.get("status") or "unknown",
-         _validate_run(run, branch=branch, workflow_file=workflow_file),
-         *_run_display_metadata(run))
-        for run in _workflow_runs(owner, repo, workflow_file, branch, history=True)
-    ]
+    runs = _workflow_runs(owner, repo, workflow_file, branch, history=True)
+    releases = {}
+    if public_release and any(_validate_run(r, branch=branch, workflow_file=workflow_file) for r in runs):
+        url = (f"{_API_BASE}/repos/{urllib.parse.quote(owner, safe='')}/"
+               f"{urllib.parse.quote(repo, safe='')}/releases?per_page=100")
+        data = _api_json(url, label="public release inventory")
+        if not isinstance(data, list):
+            raise UpdateError("GitHub returned an invalid release inventory")
+        releases = {r["tag_name"]: r for r in data
+                    if isinstance(r, dict) and isinstance(r.get("tag_name"), str)}
+    result = []
+    for run in runs:
+        selectable = _validate_run(run, branch=branch, workflow_file=workflow_file)
+        status = run.get("conclusion") or run.get("status") or "unknown"
+        if selectable and public_release:
+            tag = f"{release_tag_prefix}-{run['id']}"
+            try:
+                _public_release_asset(releases.get(tag), owner, repo, tag, artifact_name, expected_project)
+            except UpdateError:
+                selectable = False
+                status = "success · no published package"
+        result.append((run["id"], run["run_number"], run["head_sha"][:8], status,
+                       selectable, *_run_display_metadata(run)))
+    return result
 
 
 def _latest_successful_run(owner, repo, workflow_file, branch):
@@ -495,7 +515,16 @@ def _release_asset_for_run(owner, repo, run_id, artifact_name, release_tag_prefi
     tag = f"{release_tag_prefix}-{run_id}"
     url = (f"{_API_BASE}/repos/{urllib.parse.quote(owner, safe='')}/"
            f"{urllib.parse.quote(repo, safe='')}/releases/tags/{urllib.parse.quote(tag, safe='')}")
-    release = _api_json(url, label="public build release")
+    try:
+        release = _api_json(url, label="public build release")
+    except UpdateError as exc:
+        if isinstance(exc.__cause__, urllib.error.HTTPError) and exc.__cause__.code == 404:
+            raise UpdateError("No public package release exists for this build. It may have been pruned; no login is required.") from exc
+        raise
+    return _public_release_asset(release, owner, repo, tag, artifact_name, expected_project)
+
+
+def _public_release_asset(release, owner, repo, tag, artifact_name, expected_project):
     if (not isinstance(release, dict) or release.get("tag_name") != tag
             or release.get("draft") is not False or release.get("prerelease") is not False
             or not isinstance(release.get("assets"), list)):

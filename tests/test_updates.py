@@ -207,6 +207,23 @@ class UpdatesTests(unittest.TestCase):
         self.assertRegex(rows[0][5], r"^2026-12-0[34] \d{2}:\d{2}:\d{2} ")
         self.assertEqual(rows[-1][5:], ("", ""))
 
+    def test_public_history_disables_pruned_and_incomplete_successful_builds(self):
+        pruned = self._run(run_id=99, run_number=6)
+        incomplete = self._run(run_id=102, run_number=8)
+        failed = self._run(run_id=103, run_number=9, conclusion="failure")
+        releases = [self._release_record(self.archive),
+                    dict(self._release_record(self.archive, tag="tab-companion-build-102"), assets=[]),
+                    self._release_record(self.archive, tag="tab-companion-build-103")]
+        with patch.object(updates, "_api_json", side_effect=[
+                {"workflow_runs": [pruned, self.run, incomplete, failed]}, releases]) as api:
+            rows = updates.list_build_runs(self.repo, workflow_file="build-updates.yml", branch="main",
+                                           public_release=True)
+        self.assertEqual([(r[0], r[4]) for r in rows],
+                         [(103, False), (102, False), (101, True), (99, False)])
+        self.assertEqual(rows[-1][3], "success · no published package")
+        self.assertEqual(api.call_count, 2)
+        self.assertTrue(api.call_args.args[0].endswith("/releases?per_page=100"))
+
     def test_selected_run_resolves_only_the_selected_artifact(self):
         with patch.object(updates, "_api_json", return_value=self.run) as api:
             result = updates._selected_successful_run("example", "tab-companion", 101,

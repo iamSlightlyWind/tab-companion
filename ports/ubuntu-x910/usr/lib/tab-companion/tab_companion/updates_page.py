@@ -203,7 +203,11 @@ class UpdatesPage(Adw.PreferencesPage):
 
         def work():
             try:
-                runs = list_build_runs(repo_url, workflow_file=state["workflow_file"], branch=state["branch"])
+                runs = list_build_runs(
+                    repo_url, workflow_file=state["workflow_file"], branch=state["branch"],
+                    public_release=state["public_release"], artifact_name=state["artifact_name"],
+                    release_tag_prefix=state["release_tag_prefix"], expected_project=state["project"],
+                )
                 error = None
             except Exception as exc:
                 runs, error = [], str(exc)
@@ -218,8 +222,11 @@ class UpdatesPage(Adw.PreferencesPage):
             self._set_status(key, _("Couldn't list workflow runs.") if error else _("No workflow runs found."),
                              error, "dialog-warning-symbolic")
             return GLib.SOURCE_REMOVE
-        self._set_status(key, _("Select a successful push build to check its package."))
+        self._set_status(key, _("Select a build with a published package.") if any(row[4] for row in runs)
+                         else _("None of these runs has a selectable package."))
         for run_id, number, commit, result, selectable, date, message in runs:
+            if result == "success · no published package":
+                result = _("Succeeded · package unavailable or pruned")
             details = " · ".join(part for part in (commit, result, date) if part)
             subject = message.splitlines()[0] if message else ""
             row = Adw.ActionRow(use_markup=False)
