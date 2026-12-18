@@ -18,6 +18,7 @@ from .updates import (
     UpdateConfig,
     UpdateError,
     asset_supported_by_manager,
+    compare_build_history,
     extract_verified_asset,
     fetch_latest_build,
     get_port_record,
@@ -188,6 +189,7 @@ class UpdatesPage(Adw.PreferencesPage):
             state["history"].remove(row)
         state["rows"].clear()
         state["selectors"].clear()
+        state["history"].set_expanded(False)
         state["history"].set_visible(False)
 
     def _busy(self, state, busy):
@@ -224,8 +226,21 @@ class UpdatesPage(Adw.PreferencesPage):
             self._set_status(key, _("Couldn't list workflow runs.") if error else _("No workflow runs found."),
                              error, "dialog-warning-symbolic")
             return GLib.SOURCE_REMOVE
-        self._set_status(key, _("Select a build with a published package.") if any(row[4] for row in runs)
-                         else _("None of these runs has a selectable package."))
+        latest, newer = compare_build_history(runs, installed_build_info(state["build_info_path"]))
+        if latest is None:
+            self._set_status(key, _("No published build available."), icon="dialog-warning-symbolic")
+        else:
+            title = (
+                _("Update available.") if newer is True
+                else _("Up to date.") if newer is False
+                else _("Installed build could not be identified.")
+            )
+            self._set_status(
+                key, title,
+                _("Latest selectable build: #{number} ({commit}). Expand Recent GitHub Actions runs to select a build.").format(
+                    number=latest[1], commit=latest[2]),
+                "emblem-ok-symbolic" if newer is False else "software-update-available-symbolic",
+            )
         for run_id, number, commit, result, selectable, date, message in runs:
             if result == "success · no published package":
                 result = _("Succeeded · package unavailable or pruned")
@@ -243,7 +258,6 @@ class UpdatesPage(Adw.PreferencesPage):
                 state["selectors"].append(button)
                 button.connect("clicked", self._select_run, key, repo_url, run_id)
         state["history"].set_visible(True)
-        state["history"].set_expanded(True)
         return GLib.SOURCE_REMOVE
 
     def _select_run(self, _button, key, repo_url, run_id):

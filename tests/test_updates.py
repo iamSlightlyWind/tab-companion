@@ -30,6 +30,19 @@ from tab_companion.updates import (
 from tab_companion.platform_backend import backend_for_manager
 
 
+class BuildHistoryComparisonTests(unittest.TestCase):
+    def test_reports_latest_selectable_build_without_downloading(self):
+        older = (20, 2, "older", "success", True, "", "")
+        latest = (30, 3, "latest", "success", True, "", "")
+        failed = (40, 4, "failed", "failure", False, "", "")
+        runs = [failed, older, latest]
+        self.assertEqual(updates.compare_build_history(runs, {"run_id": 20}), (latest, True))
+        self.assertEqual(updates.compare_build_history(runs, {"run_id": 30}), (latest, False))
+        self.assertEqual(updates.compare_build_history(runs, {"run_id": 31}), (latest, False))
+        self.assertEqual(updates.compare_build_history(runs, {}), (latest, None))
+        self.assertEqual(updates.compare_build_history([failed], {"run_id": 20}), (None, None))
+
+
 class MemoryResponse:
     def __init__(self, body, url, content_type="application/json", headers=None):
         self.body = body

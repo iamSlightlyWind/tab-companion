@@ -404,6 +404,22 @@ def list_build_runs(repo_url, *, workflow_file, branch, public_release=False,
     return result
 
 
+def compare_build_history(runs, installed):
+    """Return the newest selectable run and its comparison to the installed run.
+
+    A missing installed run ID makes the comparison unknown. This check only
+    uses inventory metadata; selecting a run validates its package manifest.
+    """
+    latest = max((row for row in runs if row[4]), key=lambda row: row[0], default=None)
+    if latest is None:
+        return None, None
+    try:
+        local_id = int(installed.get("run_id") or 0)
+    except (TypeError, ValueError):
+        local_id = 0
+    return latest, latest[0] > local_id if local_id > 0 else None
+
+
 def _latest_successful_run(owner, repo, workflow_file, branch):
     for run in _workflow_runs(owner, repo, workflow_file, branch):
         if _validate_run(run, branch=branch, workflow_file=workflow_file):
