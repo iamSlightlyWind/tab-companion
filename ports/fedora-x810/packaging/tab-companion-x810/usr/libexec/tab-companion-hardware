@@ -1143,6 +1143,10 @@ class HardwareService:
         return None
 
     def _ensure_keyboard_reader(self):
+        # Keep the physical keyboard available to the desktop when virtual
+        # keyboard forwarding is disabled. Other hardware features stay active.
+        if os.environ.get("TAB_COMPANION_NATIVE_COVER_KEYBOARD") == "1":
+            return
         if self.keyboard_fd is not None or self.virtual_keyboard is None:
             return
         path = self._find_keyboard_event()
