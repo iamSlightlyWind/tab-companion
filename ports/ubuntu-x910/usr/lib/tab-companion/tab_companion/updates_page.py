@@ -250,16 +250,36 @@ class UpdatesPage(Adw.PreferencesPage):
                     number=latest[1], commit=latest[2]),
                 "emblem-ok-symbolic" if newer is False else "software-update-available-symbolic",
             )
+        status_labels = {
+            "action_required": _("Action required"),
+            "cancelled": _("Canceled"),
+            "failure": _("Failed"),
+            "in_progress": _("Running"),
+            "neutral": _("Neutral"),
+            "pending": _("Pending"),
+            "queued": _("Queued"),
+            "skipped": _("Skipped"),
+            "stale": _("Stale"),
+            "startup_failure": _("Startup failed"),
+            "timed_out": _("Timed out"),
+            "unknown": _("Unknown"),
+            "waiting": _("Waiting"),
+        }
         for run_id, number, commit, result, selectable, date, message in runs:
             if result == "success · no published package":
                 result = _("Succeeded · package unavailable or pruned")
+                button_label = _("No package")
+            elif result == "success":
+                button_label = _("Select")
+            else:
+                button_label = status_labels.get(result, result.replace("_", " ").capitalize())
             details = " · ".join(part for part in (commit, result, date) if part)
             subject = message.splitlines()[0] if message else ""
             row = Adw.ActionRow(use_markup=False)
             row.set_title(_("Build #{number}").format(number=number))
             row.set_subtitle(f"{details}\n{subject}" if subject else details)
             row.set_tooltip_text(f"{details}\n{message}" if message else details)
-            button = Gtk.Button(label=_("Select"), valign=Gtk.Align.CENTER, sensitive=selectable)
+            button = Gtk.Button(label=button_label, valign=Gtk.Align.CENTER, sensitive=selectable)
             row.add_suffix(button)
             state["history"].add_row(row)
             state["rows"].append(row)
