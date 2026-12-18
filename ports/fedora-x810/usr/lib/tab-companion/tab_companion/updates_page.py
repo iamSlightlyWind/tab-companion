@@ -158,7 +158,7 @@ class UpdatesPage(Adw.PreferencesPage):
                  "public_release": public_release, "release_tag_prefix": release_tag_prefix,
                  "version": version,
                  "repo_entry": repo_entry, "status": status, "check": check,
-                 "status_icon": status_icon, "install": install, "build": None,
+                 "status_icon": status_icon, "install": install, "build": None, "latest_candidate": None,
                  "default_repo": default_repo, "history": history, "rows": [], "selectors": []}
         self.sources[key] = state
         check.connect("clicked", self._check, key)
@@ -184,6 +184,7 @@ class UpdatesPage(Adw.PreferencesPage):
     def _clear_history(self, key):
         state = self.sources[key]
         state["build"] = None
+        state["latest_candidate"] = None
         state["install"].set_sensitive(False)
         for row in state["rows"]:
             state["history"].remove(row)
@@ -235,9 +236,17 @@ class UpdatesPage(Adw.PreferencesPage):
                 else _("Up to date.") if newer is False
                 else _("Installed build could not be identified.")
             )
+            if newer is not False:
+                state["latest_candidate"] = (repo_url, latest[0])
+                state["install"].set_sensitive(True)
+            detail = (
+                _("Latest selectable build: #{number} ({commit}). Install it now or expand the build history to choose another.")
+                if newer is not False else
+                _("Latest selectable build: #{number} ({commit}). Expand the build history to choose another.")
+            )
             self._set_status(
                 key, title,
-                _("Latest selectable build: #{number} ({commit}). Expand Recent GitHub Actions runs to select a build.").format(
+                detail.format(
                     number=latest[1], commit=latest[2]),
                 "emblem-ok-symbolic" if newer is False else "software-update-available-symbolic",
             )
@@ -260,7 +269,7 @@ class UpdatesPage(Adw.PreferencesPage):
         state["history"].set_visible(True)
         return GLib.SOURCE_REMOVE
 
-    def _select_run(self, _button, key, repo_url, run_id):
+    def _select_run(self, _button, key, repo_url, run_id, *, confirm=False):
         state = self.sources[key]
         self._busy(state, True)
         state["install"].set_sensitive(False)
@@ -291,21 +300,23 @@ class UpdatesPage(Adw.PreferencesPage):
                 result = (build, comparison, None)
             except Exception as exc:
                 result = (None, None, str(exc))
-            GLib.idle_add(self._checked, key, *result)
+            GLib.idle_add(self._checked, key, *result, confirm)
         threading.Thread(target=work, daemon=True).start()
 
-    def _checked(self, key, build, comparison, error):
+    def _checked(self, key, build, comparison, error, confirm=False):
         state = self.sources[key]
         self._busy(state, False)
         if error:
             self._set_status(key, _("Couldn't check the selected build."), error, "dialog-warning-symbolic")
-            state["install"].set_sensitive(False)
+            state["install"].set_sensitive(state["latest_candidate"] is not None)
         elif comparison == 0:
             state["build"] = None
             self._set_status(key, _("Up to date."),
                              _("Already running successful build #{number} ({commit}).").format(
                                  number=build.run_number, commit=build.head_sha[:8]), "emblem-ok-symbolic")
-            state["install"].set_sensitive(False)
+            if confirm:
+                state["latest_candidate"] = None
+            state["install"].set_sensitive(state["latest_candidate"] is not None)
         else:
             state["build"] = build
             title = _("Older successful build #{number}") if comparison < 0 else _("Successful build #{number}")
@@ -314,11 +325,17 @@ class UpdatesPage(Adw.PreferencesPage):
                                  name=build.asset.name, format=build.asset.format,
                                  commit=build.head_sha[:8]), "software-update-available-symbolic")
             state["install"].set_sensitive(True)
+            if confirm:
+                self._confirm_install(None, key)
         return GLib.SOURCE_REMOVE
 
     def _confirm_install(self, _button, key):
-        build = self.sources[key]["build"]
+        state = self.sources[key]
+        build = state["build"]
         if build is None:
+            candidate = state["latest_candidate"]
+            if candidate is not None and state["install"].get_sensitive():
+                self._select_run(None, key, *candidate, confirm=True)
             return
         asset = build.asset
         body = _("Tab Companion will download the package from successful build #{number}, verify its SHA-256, then ask the system package manager to install it.").format(number=build.run_number)
